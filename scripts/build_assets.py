@@ -108,6 +108,7 @@ DEFAULT_OUT_DIR = SCRIPT_DIR.parent
 REPO_ROOT = DEFAULT_OUT_DIR.parent.parent.parent
 MAC_BIN_DEFAULT = REPO_ROOT / "temp" / "monkeys-audio" / "build" / "mac"
 WAV_TO_DSF_DEFAULT = REPO_ROOT / "temp" / "wav_to_dsf"
+WAV_TO_DFF_DEFAULT = REPO_ROOT / "temp" / "wav_to_dff"
 
 # Fixed W64 GUID suffixes defined by Sony Wave64 specification
 W64_GUID_TAIL_FMT = bytes.fromhex("f3acd3118cd100c04f8edb8a")
@@ -221,7 +222,15 @@ TRACKS: List[TrackSpec] = [
     TrackSpec(29, "駆け抜けて、この空を", "29_駆け抜けて、この空を.dsf", "dsf", None,
               "桜庭 凛 (Rin Sakuraba)", "駆け抜けて、この空を", "光のまにまに", "J-Pop", 2026, 138, "D", "Soaring", "jpn",
               "蒼い風を切って、どこまでも駆け抜ける！"),
+    TrackSpec(30, "Where_the_Torrent_Ceases", "30_Where_the_Torrent_Ceases.dff", "dff", None,
+              "Soren Lindholm", "Where the Torrent Ceases", "Between the Rain and Light", "Orchestral Cinematic", 2026, 98, "Dm", "Cinematic", "eng",
+              "[00:06.00]Beyond the raging waters the valley holds its breath\n[00:24.00]Where the torrent ceases, golden stillness wakes"),
 ]
+
+
+def build_dff_chunk(fourcc: bytes, payload: bytes) -> bytes:
+    pad = b"\x00" if (len(payload) & 1) else b""
+    return fourcc + struct.pack(">Q", len(payload)) + payload + pad
 
 
 def run(cmd: List[str], check: bool = True, capture: bool = False) -> subprocess.CompletedProcess:
@@ -1072,6 +1081,8 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--mac-bin", type=Path, default=MAC_BIN_DEFAULT)
     parser.add_argument("--dsf-bin", type=Path, default=WAV_TO_DSF_DEFAULT)
+    parser.add_argument("--dff-bin", type=Path, default=WAV_TO_DFF_DEFAULT)
+    parser.add_argument("--only-track", type=int, default=None, help="Only build a single track index (e.g. 30) and skip auxiliary fixtures")
     parser.add_argument("--only-aux", action="store_true", help="Only regenerate tripartite and library fixtures")
     args = parser.parse_args()
 
@@ -1082,10 +1093,21 @@ def main() -> None:
     covers_dir.mkdir(parents=True, exist_ok=True)
     hls_dir.mkdir(parents=True, exist_ok=True)
 
-    if not args.mac_bin.is_file():
-        sys.exit(f"Monkey's Audio CLI missing at {args.mac_bin}")
-    if not args.dsf_bin.is_file():
-        sys.exit(f"DSF encoder binary missing at {args.dsf_bin}")
+    selected_tracks = (
+        [t for t in TRACKS if t.idx == args.only_track]
+        if args.only_track is not None
+        else TRACKS
+    )
+    if not args.only_aux and not selected_tracks:
+        sys.exit(f"No track found with index {args.only_track}")
+
+    if not args.only_aux:
+        if any(t.kind == "ape" for t in selected_tracks) and not args.mac_bin.is_file():
+            sys.exit(f"Monkey's Audio CLI missing at {args.mac_bin}")
+        if any(t.kind == "dsf" for t in selected_tracks) and not args.dsf_bin.is_file():
+            sys.exit(f"DSF encoder binary missing at {args.dsf_bin}")
+        if any(t.kind == "dff" for t in selected_tracks) and not args.dff_bin.is_file():
+            sys.exit(f"DFF encoder binary missing at {args.dff_bin}")
 
     with tempfile.TemporaryDirectory(prefix="map_assets_") as td:
         tmp_dir = Path(td)
@@ -1099,7 +1121,7 @@ def main() -> None:
             print("\nDone building auxiliary assets!")
             return
 
-        for spec in TRACKS:
+        for spec in selected_tracks:
             src_mp4 = src_dir / f"{spec.src_base}.mp4"
             if not src_mp4.is_file():
                 sys.exit(f"Missing source track: {src_mp4}")
@@ -1109,8 +1131,8 @@ def main() -> None:
             covers = extract_and_generate_covers(spec, src_mp4, covers_dir, tmp_dir)
 
             # Prepare intermediate normalized WAV keeping original song duration untouched
-            ar = 44100 if spec.kind in ("mp3_cbr_mono_noxing", "wav_24_stereo", "ape", "dsf") else 48000
-            ac = 1 if spec.kind in ("mp3_cbr_mono_noxing", "wav_24_mono", "dsf") else 2
+            ar = 44100 if spec.kind in ("mp3_cbr_mono_noxing", "wav_24_stereo", "ape", "dsf", "dff") else 48000
+            ac = 1 if spec.kind in ("mp3_cbr_mono_noxing", "wav_24_mono", "dsf", "dff") else 2
             tmp_wav = tmp_dir / f"{spec.idx:02d}_norm.wav"
             extract_wav(src_mp4, tmp_wav, spec.trim_sec, ar=ar, ac=ac, codec="pcm_s16le")
 
@@ -1358,6 +1380,28 @@ def main() -> None:
                 struct.pack_into("<QQ", dsf_bytes, 12, len(dsf_bytes), meta_offset)
                 out_path.write_bytes(bytes(dsf_bytes))
 
+            elif k == "dff":
+                tmp_dff_raw = tmp_dir / f"{spec.idx:02d}_raw.dff"
+                run([str(args.dff_bin), str(tmp_wav), str(tmp_dff_raw)])
+                dff_bytes = bytearray(tmp_dff_raw.read_bytes())
+                artist_b = spec.artist.encode("utf-8")
+                title_b = spec.title.encode("utf-8")
+                diin_payload = (
+                    build_dff_chunk(b"DIAR", struct.pack(">I", len(artist_b)) + artist_b)
+                    + build_dff_chunk(b"DITI", struct.pack(">I", len(title_b)) + title_b)
+                )
+                diin_chunk = build_dff_chunk(b"DIIN", diin_payload)
+                comment_b = f"Royalty-free fixture {spec.out_rel} generated for miniaudio_player".encode("utf-8")
+                comt_payload = struct.pack(">HHBBBBHHI", 1, 2026, 5, 15, 12, 0, 0, 0, len(comment_b)) + comment_b
+                comt_chunk = build_dff_chunk(b"COMT", comt_payload)
+                id3_raw = build_raw_id3_bytes(spec, ext, rg_gain, rg_peak, covers, dur_ms, v2_version=4)
+                id3_chunk = build_dff_chunk(b"ID3 ", id3_raw)
+                dff_bytes.extend(diin_chunk)
+                dff_bytes.extend(comt_chunk)
+                dff_bytes.extend(id3_chunk)
+                struct.pack_into(">Q", dff_bytes, 4, len(dff_bytes) - 12)
+                out_path.write_bytes(bytes(dff_bytes))
+
             elif k == "hls_clear":
                 run([
                     "ffmpeg", "-y", "-i", str(tmp_wav), "-c:a", "aac", "-b:a", "160k",
@@ -1389,7 +1433,11 @@ def main() -> None:
 
             size_kb = out_path.stat().st_size / 1024.0
             summary.append((spec.idx, spec.out_rel, size_kb, dur_ms / 1000.0))
-            print(f"[{spec.idx:02d}/29] {spec.out_rel:56s} {size_kb:8.1f} KB  ({dur_ms/1000.0:5.1f}s)")
+            print(f"[{spec.idx:02d}/{len(TRACKS)}] {spec.out_rel:56s} {size_kb:8.1f} KB  ({dur_ms/1000.0:5.1f}s)")
+
+        if args.only_track is not None:
+            print(f"\nDone building track #{args.only_track}!")
+            return
 
         print("\nGenerating tripartite edge-case fixtures...")
         generate_tripartite_fixtures(out_dir, tmp_dir)

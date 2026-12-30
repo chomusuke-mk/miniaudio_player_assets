@@ -4,7 +4,7 @@ A **copyright-free / public-domain** multi-format audio catalog, artwork dataset
 
 - **License**: Public Domain ([The Unlicense](./LICENSE)) — generated copyright-free audio stems & procedural artwork variants.
 - **Submodule mount path**: `example/assets/music/` inside `miniaudio_player` (no duplicated binaries elsewhere, no Git LFS).
-- **GitHub compatibility**: All **29** canonical tracks keep their **original untrimmed durations** (`~154.2 s` – `~183.0 s`) while staying strictly below GitHub's 100 MB single-file limit (`625.24 MiB` total across all subdirectories; largest single file is the mono DSD64 track at `59.38 MiB`).
+- **GitHub compatibility**: All **30** canonical tracks keep their **original untrimmed durations** (`~154.2 s` – `~183.0 s`) while staying strictly below GitHub's 100 MB single-file limit (`~685 MiB` total across all subdirectories; largest single file is the mono DSD64 `.dff` track at `59.62 MiB`).
 
 ---
 
@@ -26,21 +26,22 @@ For automated test contracts and suite-specific invariants, see [`test/MANIFEST.
 example/assets/music/
 ├── README.md                  # This catalog & generator reference
 ├── LICENSE                    # Public-domain dedication (The Unlicense)
-├── 01_Apex_Momentum.mp3       # Root files (01..25, 27, 29): loaded automatically
+├── 01_Apex_Momentum.mp3       # Root files (01..25, 27, 29, 30): loaded automatically
 ├── ...                        # by Flutter's AssetManifest in example/pubspec.yaml
 ├── 29_駆け抜けて、この空を.dsf
-├── covers/                    # 116 extracted .mp4 frame JPEGs + procedural PNG/WebP artwork (4.00 MiB)
+├── 30_Where_the_Torrent_Ceases.dff
+├── covers/                    # 120 extracted .mp4 frame JPEGs + procedural PNG/WebP artwork
 ├── hls/                       # 41 files: 2 VOD playlists (clear + AES-128), 38 .ts segments, 1 .key (7.57 MiB)
 ├── library/                   # 50 short 3.5s clips across 5 formats for latency benchmarks (13.33 MiB)
-├── scripts/                   # Reproducible pipeline (build_assets.py) & C DSD64 encoder (wav_to_dsf.c)
+├── scripts/                   # Reproducible pipeline (build_assets.py) & C DSD64 encoders (wav_to_dsf.c, wav_to_dff.c)
 └── tripartite/                # 6 malformed/edge-case stream & metadata fixtures (41.36 MiB)
 ```
 
 ---
 
-## 29-Format & Variant Catalog
+## 30-Format & Variant Catalog
 
-Each of the 29 songs maps **1-to-1** to a distinct container, codec, sample rate, bit depth, or Unicode filename edge case:
+Each of the 30 songs maps **1-to-1** to a distinct container, codec, sample rate, bit depth, or Unicode filename edge case:
 
 | #   | Filename                                         | Container                 | Codec / Variant                       | Sample Rate | Ch  | Duration | Size      | Notes & Embedded Metadata                                                       |
 | :-- | :----------------------------------------------- | :------------------------ | :------------------------------------ | :---------- | :-- | :------- | :-------- | :------------------------------------------------------------------------------ |
@@ -73,6 +74,7 @@ Each of the 29 songs maps **1-to-1** to a distinct container, codec, sample rate
 | 27  | `27_¡Yo_me_opongo_.caf`                          | Apple Core Audio (`.caf`) | PCM 16-bit BE                         | 48000 Hz    | 2   | ~177.1 s | 32.43 MiB | `caff` container with `info` chunk & Unicode (`¡`) path                         |
 | 28  | `hls/28_Разводят_мосты.m3u8`                     | HLS VOD (`.m3u8`)         | Clear AAC (`19` `.ts`)                | 48000 Hz    | 2   | ~180.5 s | —\*       | VOD MPEG-TS playlist + Cyrillic UTF-8 filename                                  |
 | 29  | `29_駆け抜けて、この空を.dsf`                    | Sony DSF (`.dsf`)         | DSD64 PDM (1-bit → 88.2 kHz PCM)      | 2822400 Hz  | 1   | ~176.5 s | 59.38 MiB | Mono DSD64 (<100 MB), trailing ID3v2.4 (`83` keys), Japanese UTF-8 path         |
+| 30  | `30_Where_the_Torrent_Ceases.dff`                | Philips DSDIFF (`.dff`)   | DSD64 PDM (1-bit → 88.2 kHz PCM)      | 2822400 Hz  | 1   | ~177.0 s | 59.62 MiB | Mono DSD64 (<100 MB), trailing `DIIN`/`COMT` + ID3v2.4 (`83` keys)              |
 
 \* *`hls/` contains `41` files totaling `7.57 MiB` across both playlists (`26_Where_Miracles_Start_aes.m3u8`, `28*Разводят*мосты.m3u8`), `26_Where_Miracles_Start.key`, and all `19 + 19` MPEG-2 TS segments.*
 
@@ -80,7 +82,7 @@ Each of the 29 songs maps **1-to-1** to a distinct container, codec, sample rate
 
 ## Auxiliary Subdirectories
 
-- **`covers/`** (`116` files, `4.00 MiB`): Up to 4 artwork images per track — `_front.jpg` (512×512 frame extracted from `.mp4`), plus procedurally generated `_back.png`, `_icon32.png`, and `_leaflet.webp` variants.
+- **`covers/`** (`120` files): Up to 4 artwork images per track — `_front.jpg` (512×512 frame extracted from `.mp4`), plus procedurally generated `_back.png`, `_icon32.png`, and `_leaflet.webp` variants.
 - **`tripartite/`** (`6` files, `41.36 MiB`): Targeted container/buffer edge cases:
   - `giant_cover.mp3`: `APIC` PNG cover > 360 KB (`3.9 MiB`).
   - `giant_cover.flac`: Compact 15s FLAC with 1024×1024 `image/png` `PICTURE` block (`Giant 1024x1024 Cover`, `1.16 MB`).
@@ -89,9 +91,10 @@ Each of the 29 songs maps **1-to-1** to a distinct container, codec, sample rate
   - `trailing_chunks.wav`: 24-bit mono WAV with trailing `LIST/INFO` (`INAM: Trailing Chunk Artist`, `25 MiB`).
   - `head_3mb_tail_25kb.mp3`: `3.15 MB` `PRIV` ID3v2.3 head + full mono CBR audio + `~25 KB` APEv2/ID3v1 tail (`5.8 MiB`).
 - **`library/`** (`50` files, `13.33 MiB`): Deterministic `3.5 s` clips (`sample_01`..`sample_10` across `opus/`, `m4a/`, `mp3/`, `wav/`, `flac/`) for p95 open & seek latency benchmarks.
-- **`scripts/`** (`2` files):
-  - [`scripts/build_assets.py`](./scripts/build_assets.py): Full asset pipeline (FFmpeg, `mutagen`, `Pillow`, `mkvpropedit`, `mac`, and `wav_to_dsf`).
+- **`scripts/`** (`3` files):
+  - [`scripts/build_assets.py`](./scripts/build_assets.py): Full asset pipeline (FFmpeg, `mutagen`, `Pillow`, `mkvpropedit`, `mac`, `wav_to_dsf`, and `wav_to_dff`).
   - [`scripts/wav_to_dsf.c`](./scripts/wav_to_dsf.c): 2nd-order Sigma-Delta PDM modulator encoding mono/stereo WAV into LSB-first Sony `.dsf` (DSD64).
+  - [`scripts/wav_to_dff.c`](./scripts/wav_to_dff.c): 2nd-order Sigma-Delta PDM modulator encoding mono/stereo WAV into MSB-first Philips DSDIFF v1.5 `.dff` (DSD64).
 
 ---
 
@@ -101,9 +104,11 @@ Requires `ffmpeg`/`ffprobe`, `python3` (`mutagen`, `Pillow`), `mkvtoolnix` (`mkv
 
 ```bash
 cc -O3 -o /tmp/wav_to_dsf scripts/wav_to_dsf.c -lm
+cc -O3 -o /tmp/wav_to_dff scripts/wav_to_dff.c -lm
 python3 scripts/build_assets.py \
   --source-dir /path/to/copyright_free_stems \
   --out-dir . \
   --dsf-bin /tmp/wav_to_dsf \
+  --dff-bin /tmp/wav_to_dff \
   --mac-bin mac
 ```
