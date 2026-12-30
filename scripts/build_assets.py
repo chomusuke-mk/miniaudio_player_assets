@@ -8,7 +8,7 @@ Reads the 29 generated royalty-free tracks (MP3 + MP4) from SOURCE_DIR and build
 - 50 compact benchmark fixtures (opus, m4a, mp3, wav, flac) in OUT_DIR/library/
 - Extracted .mp4 cover art & procedurally generated artwork variants in OUT_DIR/covers/
 
-Requires: ffmpeg, ffprobe, mkvmerge, mkvpropedit, mac (Monkey's Audio CLI), wav_to_dsf,
+Requires: ffmpeg, ffprobe, mkvmerge, mkvpropedit, mac (Monkey's Audio CLI), sox_ng,
 python3 with mutagen and Pillow.
 """
 
@@ -107,8 +107,7 @@ DEFAULT_SOURCE_DIR = Path("/home/javier/Descargas/generated")
 DEFAULT_OUT_DIR = SCRIPT_DIR.parent
 REPO_ROOT = DEFAULT_OUT_DIR.parent.parent.parent
 MAC_BIN_DEFAULT = REPO_ROOT / "temp" / "monkeys-audio" / "build" / "mac"
-WAV_TO_DSF_DEFAULT = REPO_ROOT / "temp" / "wav_to_dsf"
-WAV_TO_DFF_DEFAULT = REPO_ROOT / "temp" / "wav_to_dff"
+SOX_NG_DEFAULT = shutil.which("sox_ng") or "sox_ng"
 
 # Fixed W64 GUID suffixes defined by Sony Wave64 specification
 W64_GUID_TAIL_FMT = bytes.fromhex("f3acd3118cd100c04f8edb8a")
@@ -1080,9 +1079,10 @@ def main() -> None:
     parser.add_argument("--source-dir", type=Path, default=DEFAULT_SOURCE_DIR)
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument("--mac-bin", type=Path, default=MAC_BIN_DEFAULT)
-    parser.add_argument("--dsf-bin", type=Path, default=WAV_TO_DSF_DEFAULT)
-    parser.add_argument("--dff-bin", type=Path, default=WAV_TO_DFF_DEFAULT)
-    parser.add_argument("--only-track", type=int, default=None, help="Only build a single track index (e.g. 30) and skip auxiliary fixtures")
+    parser.add_argument("--sox-bin", type=str, default=SOX_NG_DEFAULT, help="Path or executable name for sox_ng (used for DSD64 .dsf/.dff encoding)")
+    parser.add_argument("--dsd-gain", type=float, default=-6.0, help="Pre-SDM gain in dB passed to sox_ng (default: -6.0)")
+    parser.add_argument("--keep-existing-covers", action="store_true", help="Reuse existing files in covers/ when all 4 variants already exist")
+    parser.add_argument("--only-track", type=int, nargs="+", default=None, help="Only build specified track index(es) (e.g. 29 30) and skip auxiliary fixtures")
     parser.add_argument("--only-aux", action="store_true", help="Only regenerate tripartite and library fixtures")
     args = parser.parse_args()
 
@@ -1094,20 +1094,19 @@ def main() -> None:
     hls_dir.mkdir(parents=True, exist_ok=True)
 
     selected_tracks = (
-        [t for t in TRACKS if t.idx == args.only_track]
+        [t for t in TRACKS if t.idx in set(args.only_track)]
         if args.only_track is not None
         else TRACKS
     )
     if not args.only_aux and not selected_tracks:
-        sys.exit(f"No track found with index {args.only_track}")
+        sys.exit(f"No track found matching index(es) {args.only_track}")
 
     if not args.only_aux:
         if any(t.kind == "ape" for t in selected_tracks) and not args.mac_bin.is_file():
             sys.exit(f"Monkey's Audio CLI missing at {args.mac_bin}")
-        if any(t.kind == "dsf" for t in selected_tracks) and not args.dsf_bin.is_file():
-            sys.exit(f"DSF encoder binary missing at {args.dsf_bin}")
-        if any(t.kind == "dff" for t in selected_tracks) and not args.dff_bin.is_file():
-            sys.exit(f"DFF encoder binary missing at {args.dff_bin}")
+        if any(t.kind in ("dsf", "dff") for t in selected_tracks):
+            if not (shutil.which(args.sox_bin) or Path(args.sox_bin).is_file()):
+                sys.exit(f"sox_ng binary missing: {args.sox_bin}")
 
     with tempfile.TemporaryDirectory(prefix="map_assets_") as td:
         tmp_dir = Path(td)
@@ -1128,7 +1127,20 @@ def main() -> None:
 
             out_path = out_dir / spec.out_rel
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            covers = extract_and_generate_covers(spec, src_mp4, covers_dir, tmp_dir)
+            slug = f"{spec.idx:02d}_{spec.src_base}"
+            existing_covers = {
+                "front_full": covers_dir / f"{slug}_front.jpg",
+                "front": covers_dir / f"{slug}_front.jpg",
+                "back": covers_dir / f"{slug}_back.png",
+                "icon32": covers_dir / f"{slug}_icon32.png",
+                "leaflet": covers_dir / f"{slug}_leaflet.webp",
+            }
+            if args.keep_existing_covers and all(
+                existing_covers[key].is_file() for key in ("front", "back", "icon32", "leaflet")
+            ):
+                covers = existing_covers
+            else:
+                covers = extract_and_generate_covers(spec, src_mp4, covers_dir, tmp_dir)
 
             # Prepare intermediate normalized WAV keeping original song duration untouched
             ar = 44100 if spec.kind in ("mp3_cbr_mono_noxing", "wav_24_stereo", "ape", "dsf", "dff") else 48000
@@ -1371,8 +1383,14 @@ def main() -> None:
                 insert_caf_info_chunk(out_path, build_caf_info_chunk(spec, ext))
 
             elif k == "dsf":
-                tmp_dsf_raw = tmp_dir / "29_raw.dsf"
-                run([str(args.dsf_bin), str(tmp_wav), str(tmp_dsf_raw)])
+                tmp_wav24 = tmp_dir / f"{spec.idx:02d}_dsd_in.wav"
+                extract_wav(src_mp4, tmp_wav24, spec.trim_sec, ar=44100, ac=1, codec="pcm_s24le")
+                tmp_dsf_raw = tmp_dir / f"{spec.idx:02d}_raw.dsf"
+                gain_str = f"{args.dsd_gain:g}"
+                run([
+                    args.sox_bin, str(tmp_wav24), "-b", "1", str(tmp_dsf_raw),
+                    "gain", gain_str, "rate", "-v", "2822400", "sdm", "-f", "clans-5",
+                ])
                 id3_raw = build_raw_id3_bytes(spec, ext, rg_gain, rg_peak, covers, dur_ms, v2_version=4)
                 dsf_bytes = bytearray(tmp_dsf_raw.read_bytes())
                 meta_offset = len(dsf_bytes)
@@ -1381,9 +1399,17 @@ def main() -> None:
                 out_path.write_bytes(bytes(dsf_bytes))
 
             elif k == "dff":
+                tmp_wav24 = tmp_dir / f"{spec.idx:02d}_dsd_in.wav"
+                extract_wav(src_mp4, tmp_wav24, spec.trim_sec, ar=44100, ac=1, codec="pcm_s24le")
                 tmp_dff_raw = tmp_dir / f"{spec.idx:02d}_raw.dff"
-                run([str(args.dff_bin), str(tmp_wav), str(tmp_dff_raw)])
+                gain_str = f"{args.dsd_gain:g}"
+                run([
+                    args.sox_bin, str(tmp_wav24), "-b", "1", str(tmp_dff_raw),
+                    "gain", gain_str, "rate", "-v", "2822400", "sdm", "-f", "clans-5",
+                ])
                 dff_bytes = bytearray(tmp_dff_raw.read_bytes())
+                if len(dff_bytes) & 1:
+                    dff_bytes.append(0)
                 artist_b = spec.artist.encode("utf-8")
                 title_b = spec.title.encode("utf-8")
                 diin_payload = (
@@ -1399,6 +1425,7 @@ def main() -> None:
                 dff_bytes.extend(diin_chunk)
                 dff_bytes.extend(comt_chunk)
                 dff_bytes.extend(id3_chunk)
+                # Also fixes SoX_ng v14.7.0.9's doubled FRM8 form_size bug on .dff outputs.
                 struct.pack_into(">Q", dff_bytes, 4, len(dff_bytes) - 12)
                 out_path.write_bytes(bytes(dff_bytes))
 

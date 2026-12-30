@@ -33,7 +33,7 @@ example/assets/music/
 ├── covers/                    # 120 extracted .mp4 frame JPEGs + procedural PNG/WebP artwork
 ├── hls/                       # 41 files: 2 VOD playlists (clear + AES-128), 38 .ts segments, 1 .key (7.57 MiB)
 ├── library/                   # 50 short 3.5s clips across 5 formats for latency benchmarks (13.33 MiB)
-├── scripts/                   # Reproducible pipeline (build_assets.py) & C DSD64 encoders (wav_to_dsf.c, wav_to_dff.c)
+├── scripts/                   # Reproducible pipeline (build_assets.py; uses sox_ng clans-5 for DSD64)
 └── tripartite/                # 6 malformed/edge-case stream & metadata fixtures (41.36 MiB)
 ```
 
@@ -91,24 +91,19 @@ Each of the 30 songs maps **1-to-1** to a distinct container, codec, sample rate
   - `trailing_chunks.wav`: 24-bit mono WAV with trailing `LIST/INFO` (`INAM: Trailing Chunk Artist`, `25 MiB`).
   - `head_3mb_tail_25kb.mp3`: `3.15 MB` `PRIV` ID3v2.3 head + full mono CBR audio + `~25 KB` APEv2/ID3v1 tail (`5.8 MiB`).
 - **`library/`** (`50` files, `13.33 MiB`): Deterministic `3.5 s` clips (`sample_01`..`sample_10` across `opus/`, `m4a/`, `mp3/`, `wav/`, `flac/`) for p95 open & seek latency benchmarks.
-- **`scripts/`** (`3` files):
-  - [`scripts/build_assets.py`](./scripts/build_assets.py): Full asset pipeline (FFmpeg, `mutagen`, `Pillow`, `mkvpropedit`, `mac`, `wav_to_dsf`, and `wav_to_dff`).
-  - [`scripts/wav_to_dsf.c`](./scripts/wav_to_dsf.c): 2nd-order Sigma-Delta PDM modulator encoding mono/stereo WAV into LSB-first Sony `.dsf` (DSD64).
-  - [`scripts/wav_to_dff.c`](./scripts/wav_to_dff.c): 2nd-order Sigma-Delta PDM modulator encoding mono/stereo WAV into MSB-first Philips DSDIFF v1.5 `.dff` (DSD64).
+- **`scripts/`** (`1` file):
+  - [`scripts/build_assets.py`](./scripts/build_assets.py): Full asset pipeline (FFmpeg, `mutagen`, `Pillow`, `mkvpropedit`, `mac`, and `sox_ng` `gain -6 rate -v 2822400 sdm -f clans-5` for DSD64 `.dsf`/`.dff`, including fixing SoX_ng's doubled `FRM8` `form_size` header on `.dff`).
 
 ---
 
 ## Rebuilding from Source Stems
 
-Requires `ffmpeg`/`ffprobe`, `python3` (`mutagen`, `Pillow`), `mkvtoolnix` (`mkvpropedit`), a C compiler (`cc`), and Monkey's Audio (`mac`):
+Requires `ffmpeg`/`ffprobe`, `python3` (`mutagen`, `Pillow`), `mkvtoolnix` (`mkvpropedit`), `sox_ng` (v14.7+ with `sdm`), and Monkey's Audio (`mac`):
 
 ```bash
-cc -O3 -o /tmp/wav_to_dsf scripts/wav_to_dsf.c -lm
-cc -O3 -o /tmp/wav_to_dff scripts/wav_to_dff.c -lm
 python3 scripts/build_assets.py \
   --source-dir /path/to/copyright_free_stems \
   --out-dir . \
-  --dsf-bin /tmp/wav_to_dsf \
-  --dff-bin /tmp/wav_to_dff \
+  --sox-bin sox_ng \
   --mac-bin mac
 ```
